@@ -1,0 +1,85 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@if (Model.Source is not null)
+{
+    <equity-chart @ref="_host" role="img" aria-label="@Model.Label"
+                  style="display:block;min-width:0;height:@(Height)px"></equity-chart>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "history";
+    [Parameter] public PortfolioHistory? History { get; set; }
+    [Parameter] public ComparisonResult? Comparison { get; set; }
+    [Parameter] public IReadOnlyList<AllocationSlice>? Slices { get; set; }
+    [Parameter] public IReadOnlyList<DividendPeriod>? Dividends { get; set; }
+    [Parameter] public bool Dark { get; set; }
+    [Parameter] public int Height { get; set; } = 300;
+    [Parameter] public string BaselineLabel { get; set; } = "Wkład netto";
+
+    private ElementReference _host;
+    private Task<IJSObjectReference>? _module;
+    private (object? Source, bool Dark) _drawn;
+    private bool _disposed;
+
+    private (object? Source, string Label) Model => Kind switch
+    {
+        "history" => (History?.Series, "Historia wartości portfela i wpłat netto w PLN"),
+        "comparison" => (Comparison, "Wartość symulowanego portfela, strategii porównawczych i suma wpłat w PLN"),
+        "allocation" => (Slices, "Struktura portfela według wartości w PLN"),
+        "dividends" => (Dividends, "Dywidendy netto i podatek w PLN"),
+        _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, "Nieznany rodzaj wykresu.")
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Model.Source is null)
+        {
+            _drawn = default;
+            return;
+        }
+
+        try
+        {
+            _module ??= JS.InvokeAsync<IJSObjectReference>("import", "./charts.js").AsTask();
+            var module = await _module;
+            var source = Model.Source;
+            if (_disposed || source is null || _drawn == (source, Dark)) return;
+
+            _drawn = (source, Dark);
+            object data = source switch
+            {
+                IReadOnlyList<HistoryPoint> points => points.Select(p => new { p.Date, p.ValuePln, p.NetContributionsPln }),
+                ComparisonResult comparison => ComparisonData(comparison),
+                IReadOnlyList<AllocationSlice> slices => new { slices, total = slices.Sum(x => x.ValuePln) },
+                _ => source
+            };
+            await module.InvokeVoidAsync("render", _host, Kind, data, Dark, BaselineLabel);
+        }
+        catch (JSDisconnectedException) { _drawn = default; }
+    }
+
+    private static object ComparisonData(ComparisonResult comparison)
+    {
+        var series = comparison.Outcomes[0].Result.Series;
+        var sessions = Enumerable.Range(0, series.Count).Where(i => series[i].ValuePln.HasValue).ToArray();
+        return new
+        {
+            dates = sessions.Select(i => series[i].Date),
+            contributions = sessions.Select(i => series[i].NetContributionsPln),
+            lines = comparison.Outcomes.Select(o => new { o.Name, values = sessions.Select(i => o.Result.Series[i].ValuePln) })
+        };
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_module is null) return;
+        try
+        {
+            var module = await _module;
+            await module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

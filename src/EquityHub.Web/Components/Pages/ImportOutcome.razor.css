@@ -1,0 +1,10 @@
+.outcome {
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.outcome > .between { margin-bottom: 6px; }
+.outcome .row { min-width: 0; }
+ul { padding: 0; margin: 10px 0; list-style: none; }
+li { padding: 4px 0; white-space: normal; }

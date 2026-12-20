@@ -1,0 +1,56 @@
+<article class="outcome">
+    <div class="between">
+        <div class="row">
+            <h3>@Result.FileName</h3>
+            @switch (Result.Status)
+            {
+                case "Imported":
+                    <span class="badge positive">Zaimportowano</span>
+                    break;
+                case "Duplicate":
+                    <span class="badge">Duplikat</span>
+                    break;
+                case "Rejected":
+                    <span class="badge negative">Odrzucono</span>
+                    break;
+                case "Skipped":
+                    <span class="badge negative">Pominięto przed zapisem</span>
+                    break;
+            }
+        </div>
+        @if (Result.Status is "Imported" or "Duplicate")
+        {
+            <div class="row">
+                <span>Dodano: <strong>@Result.Added.ToString("N0")</strong></span>
+                <span>Duplikaty: <strong>@Result.Duplicates.ToString("N0")</strong></span>
+            </div>
+        }
+    </div>
+    @ChildContent
+    @if (Result.Issues.Count > 0)
+    {
+        <ul>
+            @foreach (var issue in Result.Issues.Take(visible))
+            {
+                <li>
+                    <strong class="@(issue.IsError ? "negative" : "")">@(issue.IsError ? "Błąd" : "Ostrzeżenie"):</strong>
+                    @if (issue.Source != Result.FileName || issue.Row > 0)
+                    {
+                        <span class="muted">@issue.Source@(issue.Row > 0 ? $", wiersz {issue.Row}" : "") — </span>
+                    }
+                    @issue.Message
+                </li>
+            }
+        </ul>
+        @if (Result.Issues.Count > visible)
+        {
+            <button class="btn" @onclick="() => visible += 20">Pokaż więcej komunikatów (@(Result.Issues.Count - visible))</button>
+        }
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public ImportResult Result { get; set; } = default!;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private int visible = 3;
+}

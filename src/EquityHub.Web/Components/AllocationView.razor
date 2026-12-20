@@ -1,0 +1,42 @@
+@inject Workspace State
+@if (State.History?.Allocation is not { ByInstrument.Count: > 0 } allocation)
+{
+    <div class="empty">Brak wycen do obliczenia alokacji.</div>
+}
+else
+{
+    var slices = group switch { 1 => allocation.ByCurrency, 2 => allocation.ByAssetClass, _ => allocation.ByInstrument };
+    @if (!Compact)
+    {
+        <div class="row">
+            @for (int i = 0; i < labels.Length; i++)
+            {
+                var index = i;
+                <button class="btn @(index == group ? "primary" : "")" aria-pressed="@(index == group)" @onclick="() => group = index">@labels[index]</button>
+            }
+        </div>
+    }
+    <div class="@(Compact ? "compact" : "split")">
+        @if (slices.All(x => x.Weight >= 0))
+        {
+            <Chart Kind="allocation" Slices="slices" Height="@(Compact ? 188 : 350)" Dark="State.Dark" />
+        }
+        else { <div class="empty">Wykres kołowy wymaga nieujemnych udziałów.</div> }
+        <div class="slices">
+            @for (int i = 0; i < slices.Count; i++)
+            {
+                var slice = slices[i];
+                <div class="slice"><i style="background:@colors[i % colors.Length]"></i><b>@slice.Label</b>
+                    @if (!Compact) { <span>@slice.ValuePln.ToString("N2") PLN</span> }
+                    <strong>@(slice.Weight?.ToString("P2") ?? "—")</strong>
+                </div>
+            }
+        </div>
+    </div>
+}
+@code {
+    [Parameter] public bool Compact { get; set; }
+    private int group;
+    private static readonly string[] labels = ["Instrumenty", "Waluty", "Klasy aktywów"];
+    private static readonly string[] colors = ["#0d9488", "#6575e8", "#eaa34b", "#56b2db", "#ae80db", "#e27488", "#7da65b"];
+}

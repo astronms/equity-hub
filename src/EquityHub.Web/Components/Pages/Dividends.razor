@@ -1,0 +1,28 @@
+@page "/dividends"
+@inject Workspace State
+@if (State.Analysis?.Dividends is not { Monthly.Count: > 0 } dividends)
+{
+    <div class="panel empty"><MudIcon Icon="@Icons.Material.Outlined.Payments" Size="Size.Large" />Brak dywidend w zaimportowanych raportach.<a href="/import">Importuj raport</a></div>
+}
+else
+{
+    var periods = annual ? dividends.Annual : dividends.Monthly;
+    <div class="stack">
+        <section class="panel pad">
+            <div class="between"><h2>Dywidendy w PLN</h2><div class="row">
+                <button class="btn @(!annual ? "primary" : "")" @onclick="() => annual = false">Miesięcznie</button>
+                <button class="btn @(annual ? "primary" : "")" @onclick="() => annual = true">Rocznie</button>
+            </div></div>
+            <Chart Kind="dividends" Dividends="periods" Dark="State.Dark" />
+        </section>
+        <section class="panel pad stack">
+            <div class="between"><h2>Rozliczenie dywidend</h2><span class="badge">Netto: @periods.Sum(x => x.Net).ToString("N2") PLN</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Okres</th><th>Brutto</th><th>Podatek u źródła</th><th>Netto</th></tr></thead>
+            <tbody>@foreach (var p in periods.Reverse())
+            {
+                <tr><td>@(annual ? p.Year.ToString() : $"{p.Month:00}.{p.Year}")</td><td>@p.Gross.ToString("N2")</td><td>@p.Tax.ToString("N2")</td><td><b>@p.Net.ToString("N2")</b></td></tr>
+            }</tbody></table></div>
+        </section>
+    </div>
+}
+@code { private bool annual; }

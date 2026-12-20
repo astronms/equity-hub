@@ -1,0 +1,80 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject Workspace State
+@inject NavigationManager Nav
+
+<MudThemeProvider IsDarkMode="State.Dark" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+<div class="shell @(State.Dark ? "dark" : "") @(menu ? "menu-open" : "")">
+    @if (menu) { <button class="scrim" aria-label="Zamknij menu" @onclick="() => menu = false"></button> }
+    <aside class="side">
+        <a class="brand" href="/"><img alt="" src="mark.svg" width="34" height="34" />equity<span>hub</span></a>
+        <nav aria-label="Menu główne">
+            @foreach (var link in links)
+            {
+                @if (link.Group != null) { <div class="nav-label">@link.Group</div> }
+                <NavLink href="@link.Path" Match="NavLinkMatch.All" @onclick="() => menu = false">
+                    <MudIcon Icon="@link.Icon" Size="Size.Small" />@link.Label
+                </NavLink>
+            }
+        </nav>
+        <div class="local"><MudIcon Icon="@Icons.Material.Outlined.Shield" Size="Size.Small" /><div>Dane lokalne<small>SQLite · na tym urządzeniu</small></div></div>
+    </aside>
+    <div class="body-pane">
+        <header class="top">
+            <button type="button" class="icon-btn menu-toggle" aria-label="Otwórz menu" @onclick="() => menu = true"><MudIcon Icon="@Icons.Material.Outlined.Menu" /></button>
+            <h1 tabindex="-1">@Title</h1>
+            <div class="toolbar">
+                <label class="scope"><MudIcon Icon="@Icons.Material.Outlined.AccountBalanceWallet" Size="Size.Small" />
+                    <select aria-label="Portfel" disabled="@State.Busy" value="@(State.Portfolio ?? "")" @onchange="e => State.SelectAsync(e.Value?.ToString())">
+                        <option value="">Wszystkie portfele</option>
+                        @foreach (var name in State.Portfolios) { <option value="@name">@name</option> }
+                    </select>
+                </label>
+                <button class="icon-btn" type="button" aria-label="Zmień motyw" title="Zmień motyw" @onclick="State.ToggleThemeAsync"><MudIcon Icon="@(State.Dark ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)" Size="Size.Small" /></button>
+                <a class="btn primary" href="/import" aria-label="Importuj raport"><MudIcon Icon="@Icons.Material.Outlined.FileUpload" Size="Size.Small" /><span>Importuj raport</span></a>
+            </div>
+        </header>
+        <main>
+            @if (State.Busy)
+            {
+                <div class="empty"><MudProgressCircular Indeterminate="true" Color="Color.Success" Size="Size.Small" /> Wczytywanie danych…</div>
+            }
+            else
+            {
+                <div @key="State.Revision">
+                    @if (State.Error is not null) { <div class="notice error" role="alert">@State.Error</div> }
+                    @Body
+                </div>
+            }
+        </main>
+    </div>
+</div>
+
+@code {
+    private bool menu;
+    private string Title => links.FirstOrDefault(x => x.Path == new Uri(Nav.Uri).AbsolutePath.TrimEnd('/'))?.Label ?? "Dashboard";
+    private sealed record Link(string Path, string Label, string Icon, string? Group = null);
+    private static readonly Link[] links = [
+        new("/", "Dashboard", Icons.Material.Outlined.GridView, "Przegląd"),
+        new("/returns", "Zwrot historyczny", Icons.Material.Outlined.Timeline),
+        new("/positions", "Pozycje", Icons.Material.Outlined.ShowChart),
+        new("/allocation", "Alokacja", Icons.Material.Outlined.PieChartOutline),
+        new("/rebalance", "Rebalancing", Icons.Material.Outlined.Tune),
+        new("/dividends", "Dywidendy", Icons.Material.Outlined.Payments),
+        new("/cash", "Przepływy", Icons.Material.Outlined.SwapHoriz),
+        new("/transactions", "Transakcje", Icons.Material.Outlined.ReceiptLong),
+        new("/portfolios", "Portfele", Icons.Material.Outlined.AccountBalanceWallet, "Zarządzanie"),
+        new("/import", "Import raportów", Icons.Material.Outlined.FileUpload),
+        new("/imports", "Historia importów", Icons.Material.Outlined.History),
+        new("/settings", "Ustawienia", Icons.Material.Outlined.Settings)
+    ];
+    protected override async Task OnInitializedAsync()
+    {
+        State.Changed += StateHasChanged;
+        await State.InitializeAsync();
+    }
+    public void Dispose() => State.Changed -= StateHasChanged;
+}

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="MudBlazor" />
+    <ProjectReference Include="../EquityHub.Application/EquityHub.Application.csproj" />
+    <ProjectReference Include="../EquityHub.Infrastructure/EquityHub.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

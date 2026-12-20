@@ -1,0 +1,31 @@
+.settings-grid {
+    display: grid;
+    gap: 20px;
+    grid-template-columns: minmax(0, 1.4fr) minmax(270px, 1fr);
+    align-items: start;
+}
+.preferences { min-width: 0; }
+p { margin: 6px 0 18px; }
+select { width: 100%; }
+.sources, .csv { display: grid; gap: 10px; }
+.source {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    cursor: pointer;
+}
+.source:hover, .source.selected { border-color: var(--accent); }
+.source.selected { background: var(--soft); }
+.source input[type=radio] { margin: 3px 0 0; width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+.source .muted { display: block; margin-top: 3px; }
+.csv, .sources + .notice { margin-top: 18px; }
+.csv label, .source strong { font-weight: 650; color: var(--ink); }
+.csv ::deep input { width: 100%; min-width: 0; }
+.csv { grid-template-columns: minmax(0, 1fr); }
+code { overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+    .settings-grid { grid-template-columns: minmax(0, 1fr); }
+}

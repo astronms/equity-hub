@@ -1,0 +1,156 @@
+@page "/rebalance"
+@inject Workspace State
+@inject IDbContextFactory<HubContext> Factory
+
+@if (State.Portfolio is null)
+{
+    <section class="panel empty">
+        <h2>Wybierz portfel do rebalancingu</h2>
+        <p>Każdy portfel ma własne udziały docelowe.</p>
+        <div class="row">
+            @foreach (var name in State.Portfolios)
+            { <button class="btn" @onclick="() => State.SelectAsync(name)">@name</button> }
+            @if (State.Portfolios.Length == 0) { <a href="/portfolios">Utwórz portfel</a> }
+        </div>
+    </section>
+}
+else if (unavailable)
+{
+    <div class="notice">Nie można wyznaczyć dopłat bez pełnej wyceny lub przy ujemnym saldzie. <a href="/settings">Sprawdź notowania</a></div>
+}
+else if (portfolioId != 0)
+{
+    <div class="stack">
+        <section class="panel pad stack">
+            <div class="between"><h2>@State.Portfolio · plan zakupów</h2><span class="badge">Bez sprzedaży</span></div>
+            <div class="row controls">
+                <label>Nowa dopłata (PLN)<input type="number" min="0" step="0.01" @bind="deposit" @bind:after="Calculate" /></label>
+                <label class="row"><input type="checkbox" @bind="useCash" @bind:after="Calculate" />Wykorzystaj gotówkę (@cash.ToString("N2") PLN)</label>
+                <button class="btn" @onclick="Calculate">Przelicz</button>
+            </div>
+            <div class="summary">
+                <div>Obecne inwestycje<strong>@invested.ToString("N2") PLN</strong></div>
+                <div>Do rozdysponowania<strong>@((deposit + AvailableCash)?.ToString("N2") ?? "—") PLN</strong></div>
+                <div>Minimalna dopłata do celu<strong>@(plan?.MinimumDeposit is { } min ? $"{min:N2} PLN" : "—")</strong></div>
+                @if (plan?.MinimumDeposit is decimal amount && amount != deposit)
+                { <button class="btn" @onclick="() => { deposit = amount; Calculate(); }">Użyj minimum</button> }
+            </div>
+            @if (plan is { MinimumDeposit: null })
+            { <p class="notice">Posiadany instrument ma cel 0%. Bez sprzedaży nie można osiągnąć go dokładnie. Dopłatę rozdzielamy między pozostałe instrumenty.</p> }
+        </section>
+        <section class="panel pad stack">
+            <div class="between"><h2>Udziały docelowe</h2><span class="@(TotalPercent == 100 ? "badge" : "negative")">Suma: @TotalPercent.ToString("N2")%</span></div>
+            <div class="table-wrap">
+                <table><thead><tr><th>Instrument</th><th>Teraz (PLN)</th><th>Udział</th><th>Cel (%)</th><th>Dokup za (PLN)</th><th>Po zakupach</th><th></th></tr></thead>
+                    <tbody>
+                    @for (int i = 0; i < rows.Count; i++)
+                    {
+                        var row = rows[i];
+                        var line = plan?.Lines[i];
+                        <tr @key="row.Symbol">
+                            <td><b>@row.Symbol</b></td><td>@row.Current.ToString("N2")</td><td>@(invested == 0 ? "—" : (row.Current / invested).ToString("P2"))</td>
+                            <td><input aria-label="Cel @row.Symbol" type="number" min="0" max="100" step="0.01" @bind="row.Percent" @bind:after="Edited" /></td>
+                            <td><b class="@(line?.PurchasePln > 0 ? "positive" : "")">@(line?.PurchasePln.ToString("N2") ?? "—")</b></td>
+                            <td>@(line is null ? "—" : $"{line.AfterPercent:N2}%")</td>
+                            <td>@if (row.Current == 0) { <button class="btn" @onclick="() => { rows.Remove(row); Edited(); }">Usuń</button> }</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            <form class="row" @onsubmit="Add" @onsubmit:preventDefault>
+                <input aria-label="Nowy instrument" placeholder="Symbol, np. SPYY.DE" maxlength="40" @bind="symbol" @bind:event="oninput" />
+                <button class="btn" disabled="@string.IsNullOrWhiteSpace(symbol)">Dodaj instrument</button>
+            </form>
+            @if (error != null) { <div class="negative" role="alert">@error</div> }
+            <div class="between"><span class="muted">@(saved ? "Zapisano cele portfela." : "Zmiany celów wymagają zapisania.")</span>
+                <button class="btn primary" disabled="@(saving || !ValidTargets)" @onclick="Save">Zapisz cele</button></div>
+        </section>
+        <p class="muted">Udziały dotyczą inwestycji bez gotówki. Dopłata i wybrana gotówka są dzielone proporcjonalnie do niedoborów względem celu po dopłacie. Minimum uwzględnia wybraną gotówkę. Kwoty przybliżone do grosza, bez prowizji i ograniczeń wolumenu. Plan nie składa zleceń.</p>
+    </div>
+}
+
+@code {
+    private sealed class Row(string symbol, decimal current, decimal percent)
+    {
+        public string Symbol { get; } = symbol;
+        public decimal Current { get; } = current;
+        public decimal? Percent { get; set; } = percent;
+    }
+    private readonly List<Row> rows = [];
+    private string symbol = "";
+    private long portfolioId;
+    private decimal cash, invested;
+    private decimal? deposit = 0;
+    private bool useCash = true, saved, saving, unavailable;
+    private decimal AvailableCash => useCash ? cash : 0;
+    private decimal TotalPercent => rows.Sum(r => r.Percent ?? 0);
+    private bool ValidTargets => rows.All(r => r.Percent is >= 0 and <= 100 && decimal.Round(r.Percent.Value, 2) == r.Percent) && TotalPercent == 100;
+    private RebalancePlan? plan;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (State.Portfolio is null) return;
+        var history = State.History;
+        if (State.HasAccounts && (history is null || history.Series.Count > 0 && history.Allocation is null))
+        { unavailable = true; return; }
+        await using var db = await Factory.CreateDbContextAsync();
+        portfolioId = await db.Portfolios.Where(p => p.Name == State.Portfolio).Select(p => p.Id).SingleAsync();
+        var targets = await db.PortfolioTargets.Where(t => t.PortfolioId == portfolioId).ToDictionaryAsync(t => t.Symbol, t => t.TargetPercent);
+        saved = targets.Count > 0;
+        foreach (var slice in history?.Allocation?.ByInstrument ?? [])
+        {
+            if (slice.ValuePln < 0) { unavailable = true; return; }
+            if (slice.Label == "Gotówka") { cash = slice.ValuePln; continue; }
+            targets.Remove(slice.Label, out var weight);
+            rows.Add(new(slice.Label, slice.ValuePln, weight));
+            invested += slice.ValuePln;
+        }
+        foreach (var (ticker, weight) in targets) rows.Add(new(ticker, 0, weight));
+        if (!saved && invested > 0)
+        {
+            foreach (var row in rows) row.Percent = decimal.Round(row.Current * 100 / invested, 2);
+            rows[0].Percent += 100 - TotalPercent;
+        }
+        Calculate();
+    }
+
+    private void Add()
+    {
+        var name = symbol.Trim().ToUpperInvariant();
+        if (name.Length == 0 || name.Equals("GOTÓWKA") || rows.Any(r => r.Symbol.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        { error = "Podaj unikalny symbol instrumentu."; return; }
+        rows.Add(new(name, 0, 0));
+        symbol = "";
+        Edited();
+    }
+    private void Edited() { saved = false; Calculate(); }
+    private void Calculate()
+    {
+        error = null;
+        plan = null;
+        if (!ValidTargets) { error = "Ustaw udziały od 0 do 100% z dokładnością do 0,01%. Suma musi wynosić 100%."; return; }
+        if (deposit is null or < 0 || deposit != decimal.Round(deposit.Value, 2)) { error = "Podaj nieujemną dopłatę z dokładnością do grosza."; return; }
+        plan = RebalanceCalculator.Calculate(rows.Select(r => new TargetPosition(r.Symbol, r.Current, r.Percent!.Value)), AvailableCash, deposit.Value);
+    }
+    private async Task Save()
+    {
+        if (!ValidTargets || saving) return;
+        saving = true;
+        try
+        {
+            await using var db = await Factory.CreateDbContextAsync();
+            using var transaction = db.Database.BeginTransaction();
+            db.PortfolioTargets.Where(t => t.PortfolioId == portfolioId).ExecuteDelete();
+            foreach (var row in rows)
+                db.PortfolioTargets.Add(new PortfolioTarget { PortfolioId = portfolioId, Symbol = row.Symbol, TargetPercent = row.Percent!.Value });
+            await db.SaveChangesAsync();
+            transaction.Commit();
+            saved = true;
+        }
+        catch (Exception ex) when (ex is DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        { error = "Nie udało się zapisać ustawień. Odśwież portfel i spróbuj ponownie."; }
+        finally { saving = false; }
+    }
+}

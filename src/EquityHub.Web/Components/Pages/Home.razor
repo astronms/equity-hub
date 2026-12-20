@@ -1,0 +1,95 @@
+@page "/"
+@inject Workspace State
+
+@if (!State.HasAccounts)
+{
+    <section class="panel welcome">
+        <div class="intro-icon"><MudIcon Icon="@Icons.Material.Outlined.Insights" Size="Size.Large" /></div>
+        <h2>Dodaj pierwszy raport do portfela</h2>
+        <p>Zaimportuj historię XTB, aby zobaczyć wartość inwestycji, wyniki i podział aktywów. Pliki pozostają na Twoim urządzeniu.</p>
+        <a class="btn primary" href="/import"><MudIcon Icon="@Icons.Material.Outlined.FileUpload" Size="Size.Small" />Importuj XLSX lub CSV</a>
+    </section>
+}
+else
+{
+    var latest = State.History?.Series.LastOrDefault();
+    var report = State.Analysis;
+    var warnings = (report?.Warnings ?? []).Concat(State.History?.Warnings ?? []).Distinct().ToList();
+    <div class="stack">
+        <div class="between context">
+            <div class="row"><h2>@(State.Portfolio ?? "Wszystkie portfele")</h2><span class="badge">PLN</span></div>
+            <span class="row muted"><MudIcon Icon="@Icons.Material.Outlined.CalendarToday" Size="Size.Small" />Wycena: @((report?.AsOf ?? latest?.Date)?.ToString("dd.MM.yyyy") ?? "brak")</span>
+        </div>
+        <div class="metrics">
+            <article class="panel metric hero">
+                <div class="between">Wartość portfela<MudIcon Icon="@Icons.Material.Outlined.AccountBalanceWallet" /></div>
+                <strong>@Amount(report?.Profit.Value ?? latest?.ValuePln) <small>PLN</small></strong>
+                <div>Gotówka: @Amount(report?.Balance.CashPln ?? latest?.CashPln) PLN</div>
+            </article>
+            <article class="panel metric">
+                <div class="between">Wkład netto<MudIcon Icon="@Icons.Material.Outlined.Savings" /></div>
+                <strong>@Amount(report?.Balance.NetContributionsPln ?? latest?.NetContributionsPln) <small>PLN</small></strong>
+                <div>Wpłaty po odjęciu wypłat</div>
+            </article>
+            <article class="panel metric">
+                <div class="between">Wynik całkowity<MudIcon Icon="@Icons.Material.Outlined.ShowChart" /></div>
+                <strong class="@Tone(report?.Profit.Total)">@Signed(report?.Profit.Total ?? latest?.ProfitPln) <small>PLN</small></strong>
+                <div><b class="@Tone(report?.Profit.Total)">@Percent(report?.Profit.ReturnFraction)</b> względem wkładu</div>
+            </article>
+            <article class="panel metric">
+                <div class="between">XIRR · rocznie<MudIcon Icon="@Icons.Material.Outlined.Percent" /></div>
+                <strong>@Percent(report?.Xirr)</strong>
+                <div>TWR: @(latest?.CumulativeTwr is null ? "brak danych" : Percent(latest.CumulativeTwr))</div>
+            </article>
+        </div>
+        @if (warnings.Count > 0)
+        {
+            <details class="notice quality"><summary>@(warnings.Any(w => w.StartsWith("XIRR")) ? "XIRR z okresu krótszego niż rok nie jest prognozą." : "Informacje o kompletności danych") <span>Szczegóły (@warnings.Count)</span></summary>
+                @foreach (var warning in warnings) { <p>@warning</p> }
+                <a href="/settings">Źródła notowań</a>
+            </details>
+        }
+        <div class="dashboard-grid">
+            <section class="panel pad">
+                <div class="between"><h2>Historia wartości</h2>
+                    <select aria-label="Zakres wykresu" @bind="months"><option value="0">Od początku</option><option value="1">1 miesiąc</option><option value="3">3 miesiące</option><option value="12">1 rok</option></select>
+                </div>
+                @if (State.History is { Series.Count: > 0 } history)
+                {
+                    var data = months == 0 ? history : history with { Series = history.Series.Where(x => x.Date > history.Series[^1].Date.AddMonths(-months)).ToList() };
+                    <Chart Kind="history" History="data" Height="292" Dark="State.Dark" />
+                    <div class="between"><small class="muted">Wyceny: @data.Series.Count(p => p.ValuePln.HasValue) z @data.Series.Count dni · PLN</small><a href="/returns">Zwrot historyczny →</a></div>
+                }
+                else { <div class="empty">Brak historii dla tego portfela.</div> }
+            </section>
+            <section class="panel pad">
+                <div class="between"><h2>Alokacja</h2><a href="/allocation">Szczegóły →</a></div>
+                <AllocationView Compact="true" />
+            </section>
+        </div>
+        @if (report is not null)
+        {
+            <div class="dashboard-grid">
+                <section class="panel pad"><div class="between"><h2>Skład wyniku</h2><span class="badge">@(report.UsesFifo ? "FIFO" : "XTB")</span></div>
+                    <div class="breakdown">
+                        <div>Zrealizowany<b class="@Tone(report.Profit.Realized)">@Signed(report.Profit.Realized) PLN</b></div>
+                        <div>Niezrealizowany<b class="@Tone(report.Profit.Unrealized)">@Signed(report.Profit.Unrealized) PLN</b></div>
+                        <div>Pozostałe<b>@Signed(report.Profit.Other) PLN</b></div>
+                    </div>
+                </section>
+                <section class="panel pad"><div class="between"><h2>Dywidendy netto</h2><a href="/dividends">Szczegóły →</a></div>
+                    <div class="div-total">@Amount(report.Dividends.Annual.Sum(d => d.Net)) PLN</div>
+                    <small class="muted">Od początku zaimportowanej historii</small>
+                </section>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private int months;
+    private static string Amount(decimal? amount) => amount?.ToString("N2") ?? "—";
+    private static string Signed(decimal? amount) => (amount > 0 ? "+" : "") + Amount(amount);
+    private static string Percent(decimal? value) => value?.ToString("P2") ?? "—";
+    private static string Tone(decimal? value) => value > 0 ? "positive" : value < 0 ? "negative" : "";
+}

@@ -1,0 +1,103 @@
+@page "/imports"
+@using System.Text.Json
+@inject Workspace State
+@inject IDbContextFactory<HubContext> Factory
+
+<section class="panel pad stack">
+    <div class="between">
+        <h2>Raporty XTB</h2>
+        <a class="btn primary" href="/import">Importuj raporty</a>
+    </div>
+    <div class="row">
+        <input type="search" aria-label="Nazwa pliku lub numer rachunku" placeholder="Plik lub numer rachunku"
+               @bind="search" @bind:after="FilterAsync" />
+        <select aria-label="Status importu" @bind="status" @bind:after="FilterAsync">
+            <option value="">Wszystkie statusy</option>
+            <option value="Imported">Zaimportowane</option>
+            <option value="Duplicate">Duplikaty</option>
+            <option value="Rejected">Odrzucone</option>
+            <option value="issues">Z błędami lub ostrzeżeniami</option>
+        </select>
+        @if (Filtered)
+        {
+            <button class="btn" @onclick="ClearAsync">Wyczyść filtry</button>
+        }
+    </div>
+    @if (State.Portfolio is not null)
+    {
+        <p class="muted">Pokazujemy też odrzucone raporty, których nie udało się przypisać do portfela.</p>
+    }
+    @if (items.Count == 0)
+    {
+        <p class="empty">@(Filtered ? "Nie znaleziono pasujących raportów." : "Brak importów w tym widoku.")</p>
+    }
+    @foreach (var item in items)
+    {
+        <ImportOutcome @key="item.Id" Result="item.Result">
+            <div class="row muted">
+                <span>Import: @item.ImportedAt.ToLocalTime().ToString("dd.MM.yyyy, HH:mm")</span>
+                @if (item.Account is not null)
+                {
+                    <span>@item.Account.Portfolio.Name · @item.Account.Number · @item.Account.Currency</span>
+                }
+                @if (item.AsOf is DateTime asOf)
+                {
+                    <span>Wycena: @asOf.ToString("dd.MM.yyyy, HH:mm:ss")</span>
+                }
+            </div>
+        </ImportOutcome>
+    }
+    @if (page > 0 || hasNext)
+    {
+        <div class="between">
+            <button class="btn" disabled="@(page == 0)" @onclick="() => LoadAsync(page - 1)">Poprzednia</button>
+            <span class="muted">Strona @(page + 1)</span>
+            <button class="btn" disabled="@(!hasNext)" @onclick="() => LoadAsync(page + 1)">Następna</button>
+        </div>
+    }
+</section>
+
+@code {
+    private const int PageSize = 20;
+    private sealed record HistoryItem(long Id, DateTime ImportedAt, DateTime? AsOf, Account? Account, ImportResult Result);
+    private readonly List<HistoryItem> items = [];
+    private string search = "", status = "";
+    private int page;
+    private bool hasNext;
+    private bool Filtered => status.Length > 0 || !string.IsNullOrWhiteSpace(search);
+
+    protected override Task OnInitializedAsync() => FilterAsync();
+    private Task FilterAsync() => LoadAsync(0);
+
+    private Task ClearAsync()
+    {
+        search = status = "";
+        return FilterAsync();
+    }
+
+    private async Task LoadAsync(int index)
+    {
+        await using var db = await Factory.CreateDbContextAsync();
+        var query = db.Batches.AsNoTracking();
+        if (State.Portfolio is { } portfolio)
+            query = query.Where(x => x.Account == null || x.Account.Portfolio.Name == portfolio);
+        if (status == "issues") query = query.Where(x => x.Issues != null);
+        else if (status.Length > 0) query = query.Where(x => x.Status == status);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(x => x.FileName.Contains(term) || x.Account != null && x.Account.Number.Contains(term));
+        }
+        var rows = await query.Include(x => x.Account).ThenInclude(a => a!.Portfolio)
+            .OrderByDescending(x => x.Id).Skip(index * PageSize).Take(PageSize + 1).ToListAsync();
+        page = index;
+        hasNext = rows.Count > PageSize;
+        items.Clear();
+        foreach (var row in rows.Take(PageSize))
+        {
+            ImportIssue[] issues = row.Issues is null ? [] : JsonSerializer.Deserialize<ImportIssue[]>(row.Issues)!;
+            items.Add(new(row.Id, row.ImportedAt, row.AsOf, row.Account,
+                new(row.FileName, row.Status, row.Added, row.Duplicates, issues)));
+        }
+    }
+}

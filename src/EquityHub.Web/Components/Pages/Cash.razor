@@ -1,0 +1,105 @@
+@page "/cash"
+@using EquityHub.Web.Components.Ledger
+@using static EquityHub.Web.Components.Ledger.LedgerText
+@inject Workspace State
+@inject IDbContextFactory<HubContext> Factory
+
+@if (entries is null)
+{
+    <p class="muted" role="status">Wczytywanie przepływów…</p>
+}
+else
+{
+    <LedgerTable TItem="CashEntry" Items="entries" Columns="Columns" Source="x => x" Date="x => x.Time"
+                 Caption="Operacje pieniężne" CategoryLabel="Kategoria" Category="CategoryName" Matches="MatchesEntry"
+                 SearchHint="Symbol, ID, opis, rachunek" EmptyText="Brak operacji pieniężnych w tym portfelu.">
+        <Summary Context="rows">
+            <div class="flows">
+                @foreach (var currency in Totals(rows))
+                {
+                    var net = currency.Inflow + currency.Outflow;
+                    <details @key="currency.Unit">
+                        <summary>
+                            <span class="balance">Przepływ netto · @currency.Unit</span>
+                            <strong class="@Tone(net)">@Amount(net, currency.Unit)</strong>
+                            <span class="split"><span>Wpływy</span><b>@Amount(currency.Inflow, currency.Unit)</b></span>
+                            <span class="split"><span>Wypływy</span><b>@Amount(currency.Outflow, currency.Unit)</b></span>
+                            <span class="breakdown">Według kategorii</span>
+                        </summary>
+                        @foreach (var line in currency.Categories)
+                        {
+                            <div class="split">
+                                <span>@line.Name</span>
+                                <b class="@Tone(line.Net)">@Amount(line.Net, currency.Unit)</b>
+                            </div>
+                        }
+                    </details>
+                }
+            </div>
+            <p class="muted explanation">Sumy dla wszystkich pasujących operacji, w tym rozliczeń transakcji i transferów między rachunkami.</p>
+        </Summary>
+        <Row Context="entry">
+            <td>@Day(entry.Time)<small>@Clock(entry.Time)</small></td>
+            <td><strong>@CategoryName(entry)</strong><small>@entry.OriginalType</small></td>
+            <td class="n @Tone(entry.Amount)"><strong>@Amount(entry.Amount, entry.Currency)</strong></td>
+            <td>@(entry.Symbol ?? "—")<small>@entry.PositionId</small></td>
+            <td>@entry.Account.Broker @entry.Account.Number<small>@entry.Account.Product · @entry.Account.Currency</small></td>
+            <td>@entry.ExternalId</td>
+            <td class="comment">@(entry.Comment.Length == 0 ? "—" : entry.Comment)</td>
+        </Row>
+    </LedgerTable>
+}
+
+@code {
+    private List<CashEntry>? entries;
+    private IReadOnlyList<CashEntry>? summedRows;
+    private CurrencyFlow[] totals = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await Factory.CreateDbContextAsync();
+        var portfolio = State.Portfolio;
+        entries = await db.CashOperations.AsNoTrackingWithIdentityResolution().Include(x => x.Account)
+            .Where(x => portfolio == null || x.Account.Portfolio.Name == portfolio)
+            .ToListAsync();
+    }
+
+    private sealed record CategoryFlow(string Name, decimal Net);
+    private sealed record CurrencyFlow(Currency Unit, decimal Inflow, decimal Outflow, CategoryFlow[] Categories);
+
+    private CurrencyFlow[] Totals(IReadOnlyList<CashEntry> rows)
+    {
+        if (ReferenceEquals(rows, summedRows)) return totals;
+        summedRows = rows;
+        return totals = rows.GroupBy(x => x.Currency).OrderBy(g => g.Key)
+            .Select(g => new CurrencyFlow(g.Key, g.Sum(x => Math.Max(x.Amount, 0m)), g.Sum(x => Math.Min(x.Amount, 0m)),
+                g.GroupBy(CategoryName).OrderBy(c => c.Key).Select(c => new CategoryFlow(c.Key, c.Sum(x => x.Amount))).ToArray()))
+            .ToArray();
+    }
+
+    private static bool MatchesEntry(CashEntry entry, string text) => Contains(entry.OriginalType, text) ||
+        Contains(entry.Symbol, text) || Contains(entry.PositionId, text) || Contains(entry.ExternalId, text) || Contains(entry.Comment, text);
+
+    private static string CategoryName(CashEntry entry) => entry.Kind switch
+    {
+        CashKind.Deposit => "Wpłata",
+        CashKind.Withdrawal => "Wypłata",
+        CashKind.Dividend => "Dywidenda",
+        CashKind.WithholdingTax => "Podatek u źródła",
+        CashKind.Interest => "Odsetki",
+        CashKind.InterestTax => "Podatek od odsetek",
+        CashKind.Commission => "Prowizja",
+        CashKind.CurrencyConversion => "Przewalutowanie",
+        CashKind.InternalTransfer => "Transfer wewnętrzny",
+        CashKind.TradeSettlement => "Rozliczenie transakcji",
+        CashKind.Fee => "Opłata",
+        _ => "Inne"
+    };
+
+    private static readonly LedgerColumn<CashEntry>[] Columns =
+    [
+        new("Data", x => x.Time), new("Kategoria", CategoryName), new("Kwota", x => x.Amount, true),
+        new("Instrument", x => x.Symbol), new("Rachunek", x => x.Account.Number),
+        new("ID operacji", x => x.ExternalId), new("Opis brokera", x => x.Comment)
+    ];
+}

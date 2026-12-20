@@ -1,0 +1,12 @@
+.flows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 12px; padding: 0 22px; align-items: start; }
+details { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px; font-size: 13px; font-variant-numeric: tabular-nums; min-width: 0; }
+summary { cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+.balance, .split span { color: var(--muted); }
+summary strong { display: block; font-size: 21px; letter-spacing: -.025em; margin: 3px 0 12px; overflow-wrap: anywhere; }
+.split { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 6px; }
+.split b { font-weight: 600; overflow-wrap: anywhere; }
+.breakdown { display: flex; align-items: center; justify-content: space-between; padding-top: 10px; margin-top: 12px; border-top: 1px solid var(--line); color: var(--accent); font-weight: 600; }
+.breakdown::after { content: ''; width: 7px; height: 7px; margin-right: 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+details[open] .breakdown::after { transform: rotate(225deg); }
+.explanation { margin: 12px 22px 18px; font-size: 12px; }

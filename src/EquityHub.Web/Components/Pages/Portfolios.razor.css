@@ -1,0 +1,19 @@
+h2, h3 { overflow-wrap: anywhere; }
+p { margin: 4px 0 0; }
+.account { border-top: 1px solid var(--line); padding: 16px 22px; }
+.currency {
+    padding: 12px 0;
+    width: 52px;
+    background: var(--soft);
+    color: var(--accent);
+    text-align: center;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 13px;
+}
+.row, input, select { min-width: 0; max-width: 100%; }
+.account select { width: min(185px, 100%); }
+@media (max-width: 560px) {
+    form, .account > .row { width: 100%; }
+    input, .account select { flex: 1 1 135px; }
+}

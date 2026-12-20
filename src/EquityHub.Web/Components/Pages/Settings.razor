@@ -1,0 +1,186 @@
+@page "/settings"
+@using EquityHub.Infrastructure.MarketData
+@inject HttpClient Http
+@inject Workspace State
+@inject WebSettings Preferences
+@inject ISnackbar Snackbar
+
+<div class="stack">
+    @if (Preferences.NeedsRepair)
+    {
+        <div class="notice" role="alert">Nie udało się odczytać ustawień lub brakuje pliku notowań. Przywrócono ustawienia domyślne. Zapisz je ponownie.</div>
+    }
+    <div class="settings-grid">
+        <section class="panel pad">
+            <h2 id="quotes-title">Notowania historyczne</h2>
+            <p class="muted">Wybierz, jak uzupełniać wyceny z raportów XTB. Kursy walut pochodzą z NBP.</p>
+            <div class="sources" role="radiogroup" aria-labelledby="quotes-title">
+                @foreach (var choice in Sources)
+                {
+                    <label class="source @(source == choice.Id ? "selected" : "")">
+                        <input type="radio" name="source" value="@choice.Id" checked="@(source == choice.Id)"
+                               disabled="@busy" @onchange="() => Choose(choice.Id)" />
+                        <span><strong>@choice.Label</strong><span class="muted">@choice.Description</span></span>
+                    </label>
+                }
+            </div>
+            @if (source is "stooq" or "yahoo")
+            {
+                <div class="stack">
+                    @if (source == "stooq" && OperatingSystem.IsMacOS())
+                    {
+                        <label>Klucz API Stooq
+                            <input type="password" autocomplete="off" placeholder="Pozostaw puste, aby użyć zapisanego" disabled="@busy"
+                                   @bind="key" @bind:event="oninput" @bind:after="ClearTest" />
+                        </label>
+                        <small class="muted">Zapisz ustawienia, aby zachować klucz w pęku kluczy macOS. Wklej tylko wartość po apikey=.</small>
+                    }
+                    else if (source == "stooq") { <span>Ustaw zmienną środowiskową STOOQ_API_KEY przed uruchomieniem aplikacji.</span> }
+                    <div class="row">
+                        <button class="btn" disabled="@busy" @onclick="TestConnection">Testuj połączenie</button>
+                        @if (source == "stooq")
+                        {
+                            <a href="https://stooq.com/q/d/?s=pko&amp;get_apikey" target="_blank" rel="noopener noreferrer">Pobierz klucz Stooq ↗</a>
+                        }
+                    </div>
+                    @if (testMessage is not null) { <span role="status">@testMessage</span> }
+                </div>
+            }
+            else if (source == "csv")
+            {
+                <div class="csv">
+                    <label for="prices-file">Plik z notowaniami · do @LimitMiB MB</label>
+                    <InputFile id="prices-file" OnChange="PickFile" accept=".csv,text/csv" disabled="@busy" />
+                    @if (File.Exists(Preferences.CsvPath))
+                    {
+                        <span class="muted">Plik jest już zapisany lokalnie. Wybierz nowy, aby go zastąpić.</span>
+                    }
+                    <span>Nagłówek: <code>Date,Symbol,Close,Currency</code></span>
+                    <span class="muted">Data RRRR-MM-DD, symbol z raportu, cena z kropką dziesiętną, waluta PLN, USD lub EUR. Jeden wpis na symbol i dzień.</span>
+                </div>
+            }
+        </section>
+        <div class="stack preferences">
+            <section class="panel pad">
+                <h2><label for="default-portfolio">Domyślny portfel</label></h2>
+                <p class="muted">Widok po otwarciu aplikacji. Bieżący wybór pozostanie bez zmian.</p>
+                <select id="default-portfolio" disabled="@busy" @bind="defaultPortfolio">
+                    <option value="">Wszystkie portfele</option>
+                    @foreach (var name in State.Portfolios) { <option value="@name">@name</option> }
+                </select>
+            </section>
+            <section class="panel pad">
+                <h2>Wygląd</h2>
+                <p class="muted">Motyw zmienia się od razu i jest zapamiętywany w tej przeglądarce.</p>
+                <button class="btn" disabled="@busy" @onclick="State.ToggleThemeAsync">
+                    <MudIcon Icon="@(State.Dark ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)" Size="Size.Small" />
+                    @(State.Dark ? "Włącz jasny motyw" : "Włącz ciemny motyw")
+                </button>
+            </section>
+        </div>
+    </div>
+    @if (error is not null)
+    {
+        <div class="notice error" role="alert">@error</div>
+    }
+    <div class="between">
+        <span class="muted">Ustawienia i notowania są zapisywane lokalnie.</span>
+        <button class="btn primary" disabled="@(busy || !Changed || file?.Size > Limit)" @onclick="SaveAsync">
+            @(busy ? "Zapisywanie…" : "Zapisz ustawienia")
+        </button>
+    </div>
+</div>
+
+@code {
+    private const int LimitMiB = 20;
+    private const long Limit = LimitMiB * 1024L * 1024;
+    private static readonly (string Id, string Label, string Description)[] Sources = [
+        ("yahoo", "Yahoo Finance", "Bez klucza API. Automatyczne notowania .PL, .DE i .US z lokalną pamięcią podręczną. Do Yahoo trafiają symbole i zakresy dat."),
+        ("xtb", "Tylko XTB", "Korzystaj z raportów i zapisanych wycen bez pobierania notowań."),
+        ("stooq", "Stooq", "Pobieraj ceny zamknięcia dla symboli .PL i .DE. Do Stooq trafiają symbole i zakresy dat."),
+        ("csv", "Lokalny plik CSV", "Uzupełniaj historię własnymi cenami zamknięcia bez wysyłania ich do zewnętrznych serwisów.")
+    ];
+    private string source = "xtb";
+    private string? defaultPortfolio, error;
+    private IBrowserFile? file;
+    private bool busy;
+    private string? Selected => string.IsNullOrEmpty(defaultPortfolio) ? null : defaultPortfolio;
+    private string key = "";
+    private string? testMessage;
+    private void ClearTest() => testMessage = null;
+    private async Task TestConnection()
+    {
+        busy = true;
+        testMessage = "Pobieranie notowań PKO.PL…";
+        try
+        {
+            var provider = source == "yahoo"
+                ? MarketPriceProvider.Yahoo(Http, Preferences.CsvPath)
+                : new MarketPriceProvider(Http, Preferences.CsvPath, apiKey: string.IsNullOrWhiteSpace(key) ? StooqKey.Read() : key.Trim());
+            await provider.TestConnectionAsync();
+            testMessage = $"Pobrano notowania PKO.PL z {(source == "yahoo" ? "Yahoo Finance" : "Stooq")}.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or TaskCanceledException or IOException)
+        {
+            testMessage = source == "yahoo" ? "Nie udało się pobrać notowań z Yahoo Finance. Spróbuj później."
+                : "Nie udało się pobrać notowań. Sprawdź klucz i dostęp do Stooq.";
+        }
+        finally { busy = false; }
+    }
+
+    private bool Changed => !string.IsNullOrWhiteSpace(key) || Preferences.NeedsRepair || source != Preferences.Source ||
+        Selected != Preferences.DefaultPortfolio || file is not null;
+
+    protected override void OnInitialized()
+    {
+        source = Preferences.Source;
+        if (Preferences.DefaultPortfolio is { } name && State.Portfolios.Contains(name))
+            defaultPortfolio = name;
+    }
+
+    private void Choose(string value)
+    {
+        source = value;
+        key = "";
+        ClearTest();
+        file = null;
+        error = null;
+    }
+
+    private void PickFile(InputFileChangeEventArgs args)
+    {
+        file = args.FileCount == 0 ? null : args.File;
+        error = file?.Size > Limit ? $"Plik przekracza limit {LimitMiB} MB." : null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (busy || file?.Size > Limit) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (source == "stooq" && !string.IsNullOrWhiteSpace(key))
+            {
+                StooqKey.Save(key.Trim());
+                key = "";
+            }
+            await using var upload = file?.OpenReadStream(Limit);
+            await Preferences.SaveAsync(source, Selected, upload);
+        }
+        catch (InvalidDataException ex)
+        {
+            error = ex.Message;
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JSException)
+        {
+            error = "Nie udało się zapisać ustawień. Sprawdź dostęp do plików i spróbuj ponownie.";
+            return;
+        }
+        finally { busy = false; }
+
+        Snackbar.Add("Zapisano ustawienia.", Severity.Success);
+        await State.RefreshAsync();
+    }
+}

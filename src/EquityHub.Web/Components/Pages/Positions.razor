@@ -1,0 +1,101 @@
+@page "/positions"
+@using EquityHub.Web.Components.Ledger
+@using static EquityHub.Web.Components.Ledger.LedgerText
+@inject Workspace State
+@inject IDbContextFactory<HubContext> Factory
+
+@if (ledger is null)
+{
+    <p class="muted" role="status">Wczytywanie pozycji…</p>
+}
+else
+{
+    <div class="stack">
+        <div class="between">
+            <div class="tabs" role="group" aria-label="Status pozycji">
+                <button type="button" aria-pressed="@(!closed ? "true" : "false")" @onclick="() => closed = false">
+                    Otwarte <span>@ledger.Open.Count</span>
+                </button>
+                <button type="button" aria-pressed="@(closed ? "true" : "false")" @onclick="() => closed = true">
+                    Zamknięte <span>@ledger.Closed.Count</span>
+                </button>
+            </div>
+            <span class="muted">@(closed ? "Zakres dat dotyczy zamknięcia pozycji." : "Zakres dat dotyczy otwarcia pozycji.")</span>
+        </div>
+        @if (!closed && ledger.Adjusted)
+        {
+            <div class="notice">Uwzględniono zamknięcia po ostatniej wycenie. Dla zmienionych pozycji pominięto nieaktualną wartość i wynik.</div>
+        }
+        <LedgerTable @key="closed" TItem="Lot" Items="@(closed ? ledger.Closed : ledger.Open)"
+                     Caption="@(closed ? "Pozycje zamknięte" : "Pozycje otwarte")" CategoryLabel="Kierunek"
+                     EmptyText="@(closed ? "Brak zamkniętych pozycji w tym portfelu." : "Brak otwartych pozycji w ostatnich raportach rachunków.")"
+                     Columns="@(closed ? ClosedColumns : OpenColumns)" Source="x => x" Date="EventTime" Category="Direction" Matches="MatchesLot">
+            <Row Context="lot">
+                <td>@Day(EventTime(lot))<small>@Clock(EventTime(lot))</small></td>
+                <td>
+                    <strong>@lot.Symbol</strong>
+                    <small>@lot.PositionId @if (lot is ClosedLot { Part: > 1 } fill) { <span>· cz. @fill.Part</span> }</small>
+                </td>
+                <td><span class="badge">@Direction(lot)</span></td>
+                <td class="n">@Number(lot.Quantity)</td>
+                <td class="n">@Number(lot.OpenPrice)</td>
+                @if (lot is OpenLot open)
+                {
+                    <td class="n">@Number(open.MarketPrice)</td>
+                    <td class="n">@Amount(open.MarketValue, open.Currency)</td>
+                }
+                else if (lot is ClosedLot sale)
+                {
+                    <td class="n">@Number(sale.ClosePrice)</td>
+                    <td class="n">@Amount(sale.Commission, sale.Currency)</td>
+                }
+                <td class="n @Tone(lot.GrossProfit)"><strong>@Amount(lot.GrossProfit, lot.Currency)</strong></td>
+                <td>@lot.Account.Broker @lot.Account.Number<small>@lot.Account.Product · @lot.Account.Currency</small></td>
+                @if (lot is OpenLot snapshot)
+                {
+                    <td>@Stamp(snapshot.AsOf)</td>
+                }
+                else
+                {
+                    <td>@Day(lot.OpenedAt)<small>@Clock(lot.OpenedAt)</small></td>
+                }
+            </Row>
+        </LedgerTable>
+        <small class="muted">Ceny w walucie notowania instrumentu. Wynik brutto według brokera, bez przeliczenia na PLN.
+            @(closed ? "Każda zamknięta część pozycji ma osobny wiersz." : "Wycena z ostatniego raportu każdego rachunku.")
+        </small>
+    </div>
+}
+
+@code {
+    private PositionLedger? ledger;
+    private bool closed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await Factory.CreateDbContextAsync();
+        ledger = await PositionLedger.LoadAsync(db, State.Portfolio);
+    }
+
+    private static DateTime EventTime(Lot lot) => lot is ClosedLot sale ? sale.ClosedAt : lot.OpenedAt;
+
+    private static readonly LedgerColumn<Lot>[] Common =
+    [
+        new("Instrument", x => x.Symbol), new("Kierunek", Direction), new("Ilość", x => x.Quantity, true),
+        new("Cena otwarcia", x => x.OpenPrice, true)
+    ];
+    private static readonly LedgerColumn<Lot>[] Result =
+    [
+        new("Wynik brutto", x => x.GrossProfit, true), new("Rachunek", x => x.Account.Number)
+    ];
+    private static readonly LedgerColumn<Lot>[] OpenColumns =
+    [
+        new("Otwarcie", x => x.OpenedAt), ..Common, new("Cena rynkowa", x => ((OpenLot)x).MarketPrice, true),
+        new("Wartość", x => ((OpenLot)x).MarketValue, true), ..Result, new("Wycena", x => ((OpenLot)x).AsOf)
+    ];
+    private static readonly LedgerColumn<Lot>[] ClosedColumns =
+    [
+        new("Zamknięcie", x => ((ClosedLot)x).ClosedAt), ..Common, new("Cena zamknięcia", x => ((ClosedLot)x).ClosePrice, true),
+        new("Prowizja", x => ((ClosedLot)x).Commission, true), ..Result, new("Otwarcie", x => x.OpenedAt)
+    ];
+}

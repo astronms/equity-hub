@@ -1,0 +1,62 @@
+@page "/transactions"
+@using EquityHub.Web.Components.Ledger
+@using static EquityHub.Web.Components.Ledger.LedgerText
+@inject Workspace State
+@inject IDbContextFactory<HubContext> Factory
+
+@if (trades is null)
+{
+    <p class="muted" role="status">Wczytywanie transakcji…</p>
+}
+else
+{
+    <div class="stack">
+        <LedgerTable TItem="Execution" Items="trades" Columns="Columns" Source="x => x.Lot" Date="x => x.Time"
+                     Caption="Historia transakcji" Category="ActionName" Matches="MatchesTrade"
+                     EmptyText="Brak transakcji. Zaimportuj raport z pozycjami otwartymi lub zamkniętymi.">
+            <Row Context="trade">
+                <td>@Day(trade.Time)<small>@Clock(trade.Time)</small></td>
+                <td><strong>@trade.Lot.Symbol</strong><small>@trade.Lot.PositionId</small></td>
+                <td class="@(trade.IsBuy ? "positive" : "negative")"><strong>@ActionName(trade)</strong></td>
+                <td>
+                    @Stage(trade)
+                    @if (trade.Parts > 1)
+                    {
+                        <small>Łącznie: @trade.Parts części</small>
+                    }
+                    else if (trade.Closing is { Part: > 1 } sale)
+                    {
+                        <small>Część @sale.Part</small>
+                    }
+                </td>
+                <td class="n">@Number(trade.Quantity)</td>
+                <td class="n">@Number(trade.Price)</td>
+                <td class="n">@Amount(trade.Closing?.Commission, trade.Lot.Currency)</td>
+                <td class="n @Tone(trade.Closing?.GrossProfit)">@Amount(trade.Closing?.GrossProfit, trade.Lot.Currency)</td>
+                <td>@trade.Lot.Account.Broker @trade.Lot.Account.Number<small>@trade.Lot.Account.Product · @trade.Lot.Account.Currency</small></td>
+            </Row>
+        </LedgerTable>
+        <small class="muted">Otwarcie obejmuje całą znaną liczbę jednostek. Każde częściowe zamknięcie pokazano osobno.
+            Ceny w walucie notowania, prowizje i wynik brutto według raportu brokera.</small>
+    </div>
+}
+
+@code {
+    private Execution[]? trades;
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await Factory.CreateDbContextAsync();
+        var ledger = await PositionLedger.LoadAsync(db, State.Portfolio);
+        trades = ledger.Executions().ToArray();
+    }
+
+    private static string Stage(Execution trade) => trade.Closing == null ? "Otwarcie" : "Zamknięcie";
+    private static string ActionName(Execution trade) => trade.IsBuy ? "Kupno" : "Sprzedaż";
+    private static bool MatchesTrade(Execution trade, string text) => MatchesLot(trade.Lot, text) || Contains(Stage(trade), text);
+    private static readonly LedgerColumn<Execution>[] Columns =
+    [
+        new("Data", x => x.Time), new("Instrument", x => x.Lot.Symbol), new("Rodzaj", ActionName), new("Etap", Stage),
+        new("Ilość", x => x.Quantity, true), new("Cena", x => x.Price, true), new("Prowizja", x => x.Closing?.Commission, true),
+        new("Wynik brutto", x => x.Closing?.GrossProfit, true), new("Rachunek", x => x.Lot.Account.Number)
+    ];
+}

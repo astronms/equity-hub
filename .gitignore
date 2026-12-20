@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+.idea/
+/samples/
+*.xlsx
+*.csv
+*.db*
+*.sqlite*
+.equity-hub/
+.DS_Store

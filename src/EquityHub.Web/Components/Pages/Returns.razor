@@ -1,0 +1,206 @@
+@page "/returns"
+@implements IDisposable
+@inject Workspace State
+@inject WebSettings Settings
+
+<div class="stack">
+    <section class="panel pad stack">
+        <div class="between">
+            <h2>@(State.Portfolio ?? "Wszystkie portfele")</h2>
+            <div class="row">
+                <button class="btn @(simulate ? "primary" : "")" disabled="@busy" @onclick="() => Switch(true)">Gdybym zaczął wcześniej</button>
+                <button class="btn @(!simulate ? "primary" : "")" disabled="@busy" @onclick="() => Switch(false)">Mój wynik</button>
+            </div>
+        </div>
+        @if (history.Count == 0)
+        {
+            <div class="empty">Brak historii dla wybranego portfela. <a href="/import">Importuj raport</a></div>
+        }
+        else
+        {
+            <p class="muted">@(simulate
+                ? $"Ile byłby dziś wart portfel przy regularnych wpłatach? Każdą wpłatę dzielimy według udziałów z {history[^1].Date:dd.MM.yyyy}, bez sprzedaży wcześniejszych zakupów."
+                : "Wynik od początku pierwszego dnia do końca ostatniego dnia, po odjęciu wpłat i doliczeniu wypłat. TWR zakłada przepływy na początku dnia.")</p>
+            @if (simulate && Settings.Source == "xtb")
+            {
+                <div class="notice">Symulacja wymaga historycznych cen. <a href="/settings">Wybierz Yahoo Finance, CSV lub Stooq w ustawieniach</a>.</div>
+            }
+            @if (simulate)
+            {
+                <div class="row">
+                    @foreach (var (months, caption) in periods)
+                    {
+                        <button class="btn @(!fullHistory && from == Today.AddMonths(-months) && to == Today ? "primary" : "")"
+                                disabled="@busy" @onclick="() => LookBack(months)">@caption</button>
+                    }
+                    <button class="btn @(fullHistory ? "primary" : "")" disabled="@busy" @onclick="() => LookBack(null)">Od pierwszych notowań</button>
+                </div>
+            }
+            <form class="row dates" @onsubmit="Run" @onsubmit:preventDefault>
+                @if (simulate)
+                {
+                    <label>Kwota na start (PLN)<input type="number" @bind="capital" @bind:after="Clear" min="0.01" step="0.01" required disabled="@busy" /></label>
+                    <label>Dopłata miesięczna (PLN)<input type="number" @bind="monthly" @bind:after="Clear" min="0" step="0.01" required disabled="@busy" /></label>
+                }
+                @if (fullHistory)
+                {
+                    <button class="btn" type="button" disabled="@busy" @onclick="() => LookBack(12)">Ustaw własny początek</button>
+                }
+                else
+                {
+                    <label>Od<input type="date" @bind="from" @bind:after="Clear" required min="@MinDate" max="@MaxDate" disabled="@busy" /></label>
+                }
+                <label>@(simulate && to == Today ? "Do dziś" : "Do")<input type="date" @bind="to" @bind:after="Clear" required min="@MinDate" max="@MaxDate" disabled="@busy" /></label>
+                <button class="btn primary" disabled="@(busy || simulate && Settings.Source == "xtb")">@(busy ? "Pobieranie…" : simulate ? "Oblicz zysk" : "Oblicz zwrot")</button>
+                @if (!simulate) { <button type="button" class="btn" @onclick="() => Switch(false)">Cała historia</button> }
+            </form>
+            @if (simulate)
+            {
+                <small class="muted">Pierwsza dopłata miesiąc po wybranej dacie startu. Zakupy na zamknięciu najbliższej wspólnej sesji w tym dniu lub później. Wpisz 0, aby inwestować jednorazowo.</small>
+                <label class="row"><input type="checkbox" @bind="waitForQuotes" @bind:after="Clear" disabled="@busy" />
+                    Trzymaj wpłaty w PLN do pierwszych notowań brakujących instrumentów, także w porównywanych strategiach.
+                </label>
+            }
+        }
+    </section>
+    @if (error != null) { <div role="alert" class="notice error">@error</div> }
+    @if (result is { } actual)
+    {
+        <section class="panel pad stack">
+            <h2>@from.ToString("dd.MM.yyyy") – @to.ToString("dd.MM.yyyy")</h2>
+            <div class="stats">
+                <div>Wynik netto<strong>@Money(actual.ProfitPln)</strong></div>
+                <div>Zwrot względem kapitału<strong>@Pct(actual.ReturnOnCapital)</strong></div>
+                <div>TWR za okres<strong>@Pct(actual.Twr)</strong></div>
+                <div>XIRR rocznie<strong>@Pct(actual.Xirr)</strong></div>
+            </div>
+            <div class="row muted"><span>Stan początkowy: @Money(actual.OpeningPln)</span><span>Przepływy netto: @Money(actual.NetFlowPln)</span><span>Stan końcowy: @Money(actual.ClosingPln)</span></div>
+            @if (actual.Xirr.HasValue && to.DayNumber - from.DayNumber < 365) { <small class="muted">XIRR przelicza krótki okres na rok. To nie jest prognoza.</small> }
+            @if (actual.OpeningPln is null || actual.ClosingPln is null || actual.Twr is null)
+            {
+                <div class="notice">Kreska oznacza brak wyceny lub kapitału potrzebnego do obliczeń. TWR wymaga wyceny przed każdą kolejną dopłatą lub wypłatą. <a href="/settings">Uzupełnij notowania</a></div>
+            }
+        </section>
+    }
+    @if (simulation is { } test)
+    {
+        <section class="panel pad stack">
+            <h2>Symulacja · start @test.From.ToString("dd.MM.yyyy") → wycena @test.To.ToString("dd.MM.yyyy")</h2>
+            <div class="stats">
+                <div>@(test.ProfitPln < 0 ? "Strata" : "Zysk")<strong><span class="@(test.ProfitPln < 0 ? "negative" : "positive")">@Money(test.ProfitPln)</span></strong></div>
+                <div>Wartość końcowa<strong>@Money(test.EndPln)</strong></div>
+                <div>Suma wpłat<strong>@Money(test.ContributedPln)</strong></div>
+                <div>Zwrot względem wpłat<strong>@Pct(test.ReturnFraction)</strong></div>
+            </div>
+            <div class="row muted">
+                <span>Na start: @Money(test.StartPln)</span>
+                <span>Dopłaty: @test.PaymentCount × @Money(monthly) = @Money(test.ContributedPln - test.StartPln)</span>
+            </div>
+            @if (test.DeferredPurchases.Count > 0)
+            {
+                <div class="notice">
+                    @if (test.Series[0].MarketPln == 0)
+                    {
+                        <strong>Do @test.DeferredPurchases.Values.Min().ToString("dd.MM.yyyy") całe wpłaty pozostawały w gotówce. Wynik obejmuje również ten okres.</strong>
+                    }
+                    <div>Pierwsze zakupy instrumentów z krótszą historią (wcześniej gotówka w PLN):</div>
+                    @foreach (var (symbol, date) in test.DeferredPurchases)
+                    {
+                        <div>@symbol · zakup @date.ToString("dd.MM.yyyy")</div>
+                    }
+                </div>
+            }
+            @if (!fullHistory && test.From != from || test.To != to)
+            {
+                <p class="notice">Ostatnia wspólna wycena: @test.To.ToString("dd.MM.yyyy"). Uwzględniono tylko wpłaty zainwestowane do tej sesji.</p>
+            }
+            <small class="muted">Zysk lub strata to wartość końcowa minus suma wpłat. Symulacja zakłada ułamkowe jednostki, bez prowizji i osobnego doliczania dywidend. Gotówka nie jest oprocentowana.</small>
+        </section>
+    }
+    @if (simulation is { } reference)
+    {
+        <StrategyComparisonView @key="reference" Reference="reference" />
+    }
+    else if (chart is not null)
+    {
+        <section class="panel pad stack">
+            <div class="between"><h2>Historia w wybranym okresie</h2><span class="muted">Wyceny: @chart.Series.Count(p => p.ValuePln.HasValue) z @chart.Series.Count dni</span></div>
+            <Chart Kind="history" History="chart" Dark="State.Dark" Height="320" BaselineLabel="Kapitał z przepływami" />
+        </section>
+    }
+</div>
+
+@code {
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<HistoryPoint> history = [];
+    private DateOnly from, to;
+    private static readonly TimeZoneInfo Warsaw = TimeZoneInfo.FindSystemTimeZoneById("Europe/Warsaw");
+    private static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Warsaw));
+    private static readonly (int Months, string Label)[] periods =
+        [(1, "Miesiąc temu"), (6, "6 mies. temu"), (12, "Rok temu"), (24, "2 lata temu"), (36, "3 lata temu"),
+         (60, "5 lat temu"), (84, "7 lat temu"), (120, "10 lat temu"), (180, "15 lat temu"),
+         (240, "20 lat temu"), (300, "25 lat temu"), (360, "30 lat temu")];
+    private bool fullHistory;
+    private decimal? monthly = 0m;
+    private bool waitForQuotes = true;
+    private decimal? capital;
+    private string? error;
+    private bool simulate, busy;
+    private PeriodPerformance? result;
+    private SimulationResult? simulation;
+    private PortfolioHistory? chart;
+    private string? MinDate => simulate ? null : history[0].Date.ToString("yyyy-MM-dd");
+    private string MaxDate => (simulate ? Today : history[^1].Date).ToString("yyyy-MM-dd");
+    private static string Money(decimal? n) => n is null ? "—" : $"{n:N2} PLN";
+    private static string Pct(decimal? n) => n?.ToString("P2") ?? "—";
+
+    protected override void OnInitialized()
+    {
+        history = State.History?.Series ?? [];
+        if (history.Count == 0) return;
+        capital = history[^1].NetContributionsPln > 0 ? decimal.Round(history[^1].NetContributionsPln, 2) : 10000m;
+        Switch(true);
+    }
+    private void LookBack(int? months)
+    {
+        Clear();
+        to = Today;
+        fullHistory = months is null;
+        if (months is int count) from = to.AddMonths(-count);
+    }
+    private void Clear() { result = null; simulation = null; chart = null; error = null; }
+    private void Switch(bool mode)
+    {
+        Clear();
+        simulate = mode;
+        fullHistory = false;
+        if (history.Count == 0) return;
+        if (simulate) { LookBack(12); return; }
+        to = history[^1].Date;
+        from = history[0].Date;
+        Actual();
+    }
+    private void Actual()
+    {
+        result = PeriodPerformance.Calculate(history, from, to);
+        if (result.OpeningPln.HasValue) chart = new(result.Series, null, []);
+    }
+    private async Task Run()
+    {
+        Clear();
+        if (!fullHistory && from > to || to > (simulate ? Today : history[^1].Date) || !simulate && from < history[0].Date)
+        { error = "Wybierz poprawny zakres dat."; return; }
+        if (!simulate) { Actual(); return; }
+        if (capital is not > 0) { error = "Podaj dodatnią kwotę początkową."; return; }
+        if (monthly is not >= 0) { error = "Podaj nieujemną dopłatę miesięczną."; return; }
+        busy = true;
+        try
+        {
+            simulation = await State.SimulateAsync(fullHistory ? null : from, to, capital.Value, monthly.Value, waitForQuotes, cancellation.Token);
+        }
+        catch (OperationCanceledException) { if (!cancellation.IsCancellationRequested) error = "Przekroczono czas pobierania danych."; }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or HttpRequestException) { error = ex.Message; }
+        finally { busy = false; }
+    }
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

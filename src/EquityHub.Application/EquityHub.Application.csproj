@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../EquityHub.Domain/EquityHub.Domain.csproj" />
+  </ItemGroup>
+</Project>

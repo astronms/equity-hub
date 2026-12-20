@@ -1,0 +1,221 @@
+@page "/import"
+@inject Workspace State
+@inject IDbContextFactory<HubContext> Factory
+
+<div class="stack">
+    @if (State.LastImport.Count > 0)
+    {
+        <section class="panel pad stack" aria-live="polite">
+            <div class="between">
+                <h2>Wyniki ostatniego importu</h2>
+                <a class="btn" href="/imports">Historia importów</a>
+            </div>
+            @foreach (var result in State.LastImport)
+            {
+                <ImportOutcome Result="result" />
+            }
+        </section>
+    }
+
+    <section class="panel pad stack">
+        <div class="between">
+            <h2>Raporty XTB</h2>
+            @if (State.LastImport.Count == 0)
+            {
+                <a class="btn" href="/imports">Historia importów</a>
+            }
+        </div>
+        <div class="drop-zone">
+            <MudIcon Icon="@Icons.Material.Outlined.UploadFile" Size="Size.Large" />
+            <strong>Przeciągnij raporty tutaj</strong>
+            <span class="muted">XLSX lub CSV · do @MaxFiles plików po @MaxMiB MB</span>
+            <span class="btn">@PickerLabel</span>
+            <InputFile @key="picker" multiple accept=".xlsx,.csv" disabled="@busy"
+                       aria-label="@PickerLabel" OnChange="SelectFiles" />
+        </div>
+        @if (selectionError is not null)
+        {
+            <p class="negative" role="alert">@selectionError</p>
+        }
+        @if (selection.Count > 0)
+        {
+            <ul class="queue">
+                @foreach (var entry in selection)
+                {
+                    <li class="between" @key="entry.File">
+                        <div>
+                            <strong>@entry.File.Name</strong>
+                            <span class="muted">@FileSize(entry.File.Size)</span>
+                            @if (entry.Error is not null)
+                            {
+                                <p class="negative">@entry.Error</p>
+                            }
+                        </div>
+                        <button class="btn" disabled="@busy" aria-label="Usuń @entry.File.Name"
+                                @onclick="() => Remove(entry)">Usuń</button>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <section class="panel pad stack">
+        <div>
+            <h2>Dane importu</h2>
+            <p class="muted">Ustawienia dotyczą wszystkich wybranych plików. Jeśli raport zawiera dane rachunku, pozostaw numer pusty.</p>
+        </div>
+        <div class="fields">
+            <label>Numer rachunku XTB
+                <input @bind="number" @bind:event="oninput" disabled="@busy" placeholder="Z raportu" />
+            </label>
+            <label>Waluta rachunku
+                <select @bind="currency" disabled="@(busy || Automatic)">
+                    @foreach (var unit in Enum.GetValues<Currency>())
+                    {
+                        <option value="@unit">@unit</option>
+                    }
+                </select>
+            </label>
+            <label>Produkt
+                <select @bind="product" disabled="@(busy || Automatic)">
+                    <option>Standard</option>
+                    <option>IKE</option>
+                    <option>IKZE</option>
+                </select>
+            </label>
+            <label>Portfel
+                <input @bind="portfolio" list="portfolio-options" disabled="@busy" placeholder="Z rachunku lub produktu" />
+                <datalist id="portfolio-options">
+                    @foreach (var name in portfolios)
+                    {
+                        <option value="@name"></option>
+                    }
+                </datalist>
+            </label>
+            <label>Data i czas wyceny (tylko CSV)
+                <input type="datetime-local" step="1" @bind="asOf" disabled="@busy" />
+            </label>
+        </div>
+        <p class="muted">Dla CSV bez danych rachunku podaj numer, walutę i produkt. Jeśli w pliku z otwartymi pozycjami brakuje daty wyceny, wpisz ją powyżej. Podana data zastępuje datę z CSV.</p>
+        <div class="between">
+            <span class="muted" role="status">@(busy ? $"Przetwarzanie pliku {current} z {selection.Count}…" : "Duplikaty zostaną pominięte.")</span>
+            <button class="btn primary" @onclick="ImportReports" disabled="@(busy || selection.All(x => x.Error is not null))">
+                @(busy ? "Importowanie…" : "Importuj raporty")
+            </button>
+        </div>
+    </section>
+</div>
+
+@code {
+    private const int MaxFiles = 20;
+    private const int MaxMiB = 20;
+    private const int MaxBytes = MaxMiB * 1024 * 1024;
+    private sealed record Selection(IBrowserFile File, string? Error);
+    private readonly List<Selection> selection = [];
+    private string? selectionError;
+    private int picker, current;
+    private bool busy;
+    private string number = "";
+    private Currency currency = Currency.PLN;
+    private string product = "Standard";
+    private string? portfolio;
+    private string[] portfolios = [];
+    private DateTime? asOf;
+    private bool Automatic => string.IsNullOrWhiteSpace(number);
+    private string PickerLabel => selection.Count == 0 ? "Wybierz pliki" : "Zmień wybór plików";
+
+    protected override async Task OnInitializedAsync()
+    {
+        portfolio = State.Portfolio;
+        await using var db = await Factory.CreateDbContextAsync();
+        portfolios = await db.Portfolios.OrderBy(x => x.Name).Select(x => x.Name).ToArrayAsync();
+    }
+
+    private static string FileSize(long size) => size < 1024 * 1024
+        ? $"{size / 1024m:N1} KB" : $"{size / (1024m * 1024):N1} MB";
+
+    private void SelectFiles(InputFileChangeEventArgs args)
+    {
+        selection.Clear();
+        selectionError = null;
+        State.LastImport = [];
+        if (args.FileCount > MaxFiles)
+        {
+            selectionError = $"Wybierz maksymalnie {MaxFiles} plików jednocześnie.";
+            picker++;
+            return;
+        }
+        foreach (var file in args.GetMultipleFiles(MaxFiles))
+        {
+            string? error = file.Size switch
+            {
+                <= 0 => "Plik jest pusty.",
+                > MaxBytes => $"Plik przekracza limit {MaxMiB} MB.",
+                _ when Path.GetExtension(file.Name).ToLowerInvariant() is not (".xlsx" or ".csv") => "Wybierz plik XLSX lub CSV.",
+                _ => null
+            };
+            selection.Add(new(file, error));
+        }
+    }
+
+    private void Remove(Selection entry)
+    {
+        selection.Remove(entry);
+        if (selection.Count == 0) picker++;
+    }
+
+    private async Task ImportReports()
+    {
+        if (busy) return;
+        busy = true;
+        var account = Automatic ? null : new BrokerAccount("XTB", number.Trim(), currency, product);
+        var destination = string.IsNullOrWhiteSpace(portfolio) ? null : portfolio.Trim();
+        var results = new List<ImportResult>(selection.Count);
+        try
+        {
+            foreach (var entry in selection)
+            {
+                current = results.Count + 1;
+                if (current > 1) await InvokeAsync(StateHasChanged);
+                var file = entry.File;
+                var name = Path.GetFileName(file.Name.Replace('\\', '/'));
+                ImportResult Failed(string message) => new(name, "Skipped", 0, 0, [new(name, 0, message)]);
+                if (entry.Error is not null)
+                {
+                    results.Add(Failed(entry.Error));
+                    continue;
+                }
+                try
+                {
+                    await using var stream = file.OpenReadStream(MaxBytes);
+                    using var buffer = new MemoryStream((int)file.Size);
+                    await stream.CopyToAsync(buffer);
+                    var date = Path.GetExtension(name).Equals(".csv", StringComparison.OrdinalIgnoreCase) ? asOf : null;
+                    var input = new ImportFile(name, buffer, account, date, destination);
+                    results.Add(await Task.Run(() =>
+                    {
+                        using var db = Factory.CreateDbContext();
+                        return new ImportService(db, new XtbReportParser()).Import([input])[0];
+                    }));
+                }
+                catch (Exception ex) when (ex is IOException or JSException or OperationCanceledException)
+                {
+                    results.Add(Failed("Nie udało się odczytać pliku. Wybierz go ponownie."));
+                }
+                catch (Exception ex) when (ex is DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+                {
+                    results.Add(Failed("Nie udało się zapisać raportu w lokalnej bazie danych."));
+                }
+                catch (Exception ex) when (ex is ArgumentException or OverflowException or InvalidOperationException)
+                {
+                    results.Add(Failed("Nieprawidłowa zawartość raportu. Sprawdź format pliku i kodowanie UTF-8 dla CSV."));
+                }
+            }
+            State.LastImport = results;
+            selection.Clear();
+            picker++;
+            if (results.Any(x => x.Status is "Imported" or "Duplicate")) await State.RefreshAsync();
+        }
+        finally { busy = false; }
+    }
+}

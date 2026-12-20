@@ -1,0 +1,173 @@
+@typeparam TItem
+@using static EquityHub.Web.Components.Ledger.LedgerText
+
+<section class="panel ledger">
+    @if (Items.Count == 0)
+    {
+        <p class="empty">@EmptyText</p>
+    }
+    else
+    {
+        <div class="filters pad">
+            <label class="search">Szukaj
+                <input type="search" placeholder="@SearchHint" @bind="query" @bind:event="oninput" @bind:after="Apply" />
+            </label>
+            <label>@CategoryLabel
+                <select @bind="category" @bind:after="Apply">
+                    <option value="">Wszystkie</option>
+                    @foreach (var name in categories)
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+            @if (accounts.Length > 1)
+            {
+                <label>Rachunek
+                    <select @bind="accountId" @bind:after="Apply">
+                        <option value="">Wszystkie</option>
+                        @foreach (var account in accounts)
+                        {
+                            <option value="@account.Id">@account.Broker @account.Number · @account.Product</option>
+                        }
+                    </select>
+                </label>
+            }
+            @if (currencies.Length > 1)
+            {
+                <label>Waluta
+                    <select @bind="unit" @bind:after="Apply">
+                        <option value="">Wszystkie</option>
+                        @foreach (var currencyCode in currencies)
+                        {
+                            <option value="@currencyCode">@currencyCode</option>
+                        }
+                    </select>
+                </label>
+            }
+            <label>Od<input type="date" @bind="from" @bind:after="Apply" /></label>
+            <label>Do<input type="date" @bind="until" @bind:after="Apply" /></label>
+            <button type="button" class="btn" disabled="@(!HasFilters)" @onclick="Clear">Wyczyść</button>
+        </div>
+        @if (from > until)
+        {
+            <p class="empty" role="alert">Data końcowa nie może być wcześniejsza niż początkowa.</p>
+        }
+        else if (filtered.Length == 0)
+        {
+            <p class="empty" role="status">Brak wyników. Zmień zakres dat lub wyczyść filtry.</p>
+        }
+        else
+        {
+            @Summary?.Invoke(filtered)
+            <div class="table-wrap" tabindex="0" role="region" aria-label="@Caption">
+                <table aria-label="@Caption">
+                    <thead>
+                        <tr>
+                            @foreach (var column in Columns)
+                            {
+                                var selected = column == sort;
+                                <th scope="col" class="@(column.Numeric ? "n" : null)" aria-sort="@(selected ? descending ? "descending" : "ascending" : null)">
+                                    <button type="button" @onclick="() => SortBy(column)">
+                                        @column.Label <span aria-hidden="true">@(selected ? descending ? "↓" : "↑" : "↕")</span>
+                                    </button>
+                                </th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (int i = first; i < Last; i++)
+                        {
+                            <tr>@Row(filtered[i])</tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="between pager">
+                <span class="muted" role="status">@(first + 1)–@Last z @filtered.Length</span>
+                <div class="row">
+                    <label>Na stronie
+                        <select @bind="size" @bind:after="FirstPage">
+                            <option>10</option><option>25</option><option>50</option><option>100</option>
+                        </select>
+                    </label>
+                    <button class="btn" type="button" disabled="@(first == 0)" @onclick="() => first = Math.Max(0, first - size)">Poprzednia</button>
+                    <button class="btn" type="button" disabled="@(Last == filtered.Length)" @onclick="() => first = Last < filtered.Length ? Last : first">Następna</button>
+                </div>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
+    [Parameter, EditorRequired] public LedgerColumn<TItem>[] Columns { get; set; } = [];
+    [Parameter, EditorRequired] public Func<TItem, ImportedRow> Source { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<TItem, DateTime> Date { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<TItem, string> Category { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<TItem, string, bool> Matches { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment<TItem> Row { get; set; } = default!;
+    [Parameter] public RenderFragment<IReadOnlyList<TItem>>? Summary { get; set; }
+    [Parameter, EditorRequired] public string Caption { get; set; } = "";
+    [Parameter] public string CategoryLabel { get; set; } = "Rodzaj";
+    [Parameter] public string SearchHint { get; set; } = "Symbol, ID pozycji, rachunek";
+    [Parameter] public string EmptyText { get; set; } = "Brak danych w wybranym portfelu.";
+
+    private string query = "", category = "";
+    private long? accountId;
+    private Currency? unit;
+    private DateTime? from, until;
+    private Account[] accounts = [];
+    private Currency[] currencies = [];
+    private string[] categories = [];
+    private TItem[] filtered = [];
+    private LedgerColumn<TItem> sort = default!;
+    private bool descending = true;
+    private int first, size = 25;
+    private int Last => Math.Min(first + size, filtered.Length);
+    private bool HasFilters => query.Length != 0 || category.Length != 0 || unit != null || accountId != null || from != null || until != null;
+
+    protected override void OnInitialized()
+    {
+        accounts = Items.Select(x => Source(x).Account).DistinctBy(x => x.Id).OrderBy(x => x.Number).ToArray();
+        currencies = Items.Select(x => Source(x).Currency).Distinct().Order().ToArray();
+        categories = Items.Select(Category).Distinct().Order().ToArray();
+        sort = Columns[0];
+        Apply();
+    }
+
+    private void FirstPage() => first = 0;
+
+    private void SortBy(LedgerColumn<TItem> column)
+    {
+        descending = column == sort ? !descending : column.Numeric;
+        sort = column;
+        Apply();
+    }
+
+    private void Clear()
+    {
+        query = category = "";
+        unit = null;
+        accountId = null;
+        from = until = null;
+        Apply();
+    }
+
+    private void Apply()
+    {
+        FirstPage();
+        var text = query.Trim();
+        bool Include(TItem item)
+        {
+            var row = Source(item);
+            if (accountId != null && row.AccountId != accountId || unit != null && row.Currency != unit ||
+                category.Length != 0 && Category(item) != category || from != null && Date(item) < from ||
+                until != null && Date(item).Date > until) return false;
+            return text.Length == 0 || Matches(item, text) || Contains(Category(item), text) ||
+                Contains(row.Account.Number, text) || Contains(row.Account.Broker, text) || Contains(row.Account.Product, text);
+        }
+        var rows = HasFilters ? Items.Where(Include) : Items;
+        filtered = (descending ? rows.OrderByDescending(sort.Key) : rows.OrderBy(sort.Key)).ToArray();
+    }
+}

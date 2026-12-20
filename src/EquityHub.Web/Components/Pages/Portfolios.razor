@@ -1,0 +1,179 @@
+@page "/portfolios"
+@using Microsoft.Data.Sqlite
+@inject Workspace State
+@inject WebSettings Preferences
+@inject IDbContextFactory<HubContext> Factory
+@inject ISnackbar Snackbar
+
+<div class="stack">
+    <section class="panel pad between">
+        <div>
+            <h2>Nowy portfel</h2>
+            <p class="muted">Grupuj rachunki bez zmiany historii operacji.</p>
+        </div>
+        <form class="row" @onsubmit="() => SaveNameAsync()" @onsubmit:preventDefault>
+            <input aria-label="Nazwa nowego portfela" placeholder="Nazwa portfela" required @bind="newName" @bind:event="oninput" />
+            <button type="submit" class="btn primary" disabled="@(busy || string.IsNullOrWhiteSpace(newName))">
+                <MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" />Utwórz portfel
+            </button>
+        </form>
+    </section>
+    @if (error is not null)
+    {
+        <div class="notice error" role="alert">@error</div>
+    }
+    @if (portfolios.Length == 0)
+    {
+        <div class="panel empty">Utwórz pierwszy portfel lub <a href="/import">zaimportuj raport XTB</a>.</div>
+    }
+    @foreach (var portfolio in portfolios)
+    {
+        var empty = !accounts.Contains(portfolio.Id);
+        <section class="panel" @key="portfolio.Id">
+            <div class="pad between">
+                @if (editing == portfolio.Id)
+                {
+                    <form class="row" @onsubmit="() => SaveNameAsync(portfolio)" @onsubmit:preventDefault>
+                        <input aria-label="Nowa nazwa portfela" required @bind="editedName" @bind:event="oninput" />
+                        <button class="btn primary" type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(editedName) || editedName.Trim() == portfolio.Name)">Zapisz</button>
+                        <button class="btn" type="button" @onclick="Cancel">Anuluj</button>
+                    </form>
+                }
+                else
+                {
+                    <div class="row">
+                        <h2>@portfolio.Name</h2>
+                        @if (Preferences.DefaultPortfolio == portfolio.Name) { <span class="badge">Domyślny</span> }
+                        @if (empty) { <span class="muted">Brak rachunków</span> }
+                    </div>
+                    <div class="row">
+                        @if (deleting == portfolio.Id)
+                        {
+                            <span>Usunąć pusty portfel?</span>
+                            <button class="btn negative" disabled="@busy" @onclick="() => DeleteAsync(portfolio)">Tak, usuń</button>
+                            <button class="btn" @onclick="Cancel">Anuluj</button>
+                        }
+                        else
+                        {
+                            <button class="btn" @onclick="() => { Cancel(); editing = portfolio.Id; editedName = portfolio.Name; }">Zmień nazwę</button>
+                            @if (empty)
+                            {
+                                <button class="btn negative" @onclick="() => { Cancel(); deleting = portfolio.Id; }">Usuń</button>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+            @foreach (var account in accounts[portfolio.Id])
+            {
+                <div class="account between" @key="account.Id">
+                    <div class="row">
+                        <span class="currency">@account.Currency</span>
+                        <div>
+                            <h3>@account.Broker · @account.Product</h3>
+                            <span class="muted">Rachunek @account.Number</span>
+                        </div>
+                    </div>
+                    @if (portfolios.Length > 1)
+                    {
+                        <div class="row">
+                            <select aria-label="Portfel dla rachunku @account.Number" @bind="account.PortfolioId" disabled="@busy">
+                                @foreach (var target in portfolios) { <option value="@target.Id">@target.Name</option> }
+                            </select>
+                            <button class="btn" disabled="@(busy || account.PortfolioId == portfolio.Id)" @onclick="() => MoveAsync(account, portfolio.Id)">Przenieś</button>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private Portfolio[] portfolios = [];
+    private ILookup<long, Account> accounts = null!;
+    private string newName = "", editedName = "";
+    private long? editing, deleting;
+    private string? error;
+    private bool busy;
+    private const string Stale = "Lista portfeli lub rachunków się zmieniła. Odśwież stronę i spróbuj ponownie.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await Factory.CreateDbContextAsync();
+        accounts = (await db.Accounts.AsNoTracking().OrderBy(a => a.Broker).ThenBy(a => a.Number).ToListAsync())
+            .ToLookup(a => a.PortfolioId);
+        portfolios = await db.Portfolios.AsNoTracking().OrderBy(p => p.Name).ToArrayAsync();
+    }
+
+    private void Cancel()
+    {
+        editing = deleting = null;
+        error = null;
+    }
+
+    private Task SaveNameAsync(Portfolio? previous = null)
+    {
+        var name = (previous is null ? newName : editedName).Trim();
+        return ChangeAsync(async db =>
+        {
+            if (name.Length == 0) return "Podaj nazwę portfela.";
+            if (await db.Portfolios.AnyAsync(p => p.Name == name)) return "Portfel o tej nazwie już istnieje.";
+            if (previous is null)
+            {
+                db.Portfolios.Add(new Portfolio { Name = name });
+                await db.SaveChangesAsync();
+            }
+            else
+            {
+                var changed = await db.Portfolios.Where(p => p.Id == previous.Id && p.Name == previous.Name)
+                    .ExecuteUpdateAsync(update => update.SetProperty(p => p.Name, name));
+                if (changed == 0) return Stale;
+                Preferences.RemapPortfolio(previous.Name, name);
+            }
+            return null;
+        }, previous is null ? "Utworzono portfel." : "Zmieniono nazwę portfela.",
+            previous is not null && previous.Name == State.Portfolio ? name : null);
+    }
+
+    private Task DeleteAsync(Portfolio portfolio) => ChangeAsync(async db =>
+    {
+        var deleted = await db.Portfolios.Where(p => p.Id == portfolio.Id && p.Name == portfolio.Name &&
+            !db.Accounts.Any(a => a.PortfolioId == p.Id)).ExecuteDeleteAsync();
+        if (deleted == 0) return Stale;
+        Preferences.RemapPortfolio(portfolio.Name, null);
+        return null;
+    }, "Usunięto pusty portfel.");
+
+    private Task MoveAsync(Account account, long from) => ChangeAsync(async db =>
+    {
+        var moved = await db.Accounts.Where(a => a.Id == account.Id && a.PortfolioId == from &&
+            db.Portfolios.Any(p => p.Id == account.PortfolioId))
+            .ExecuteUpdateAsync(update => update.SetProperty(a => a.PortfolioId, account.PortfolioId));
+        return moved == 0 ? Stale : null;
+    }, "Przeniesiono rachunek wraz z historią.");
+
+    private async Task ChangeAsync(Func<HubContext, Task<string?>> change, string success, string? renamedScope = null)
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            await using var db = await Factory.CreateDbContextAsync();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            error = await change(db);
+            if (error is not null) return;
+            await transaction.CommitAsync();
+        }
+        catch (Exception ex) when (ex is DbUpdateException or SqliteException or IOException or UnauthorizedAccessException)
+        {
+            error = "Nie udało się zapisać zmian. Sprawdź dostęp do lokalnych danych i spróbuj ponownie.";
+            return;
+        }
+        finally { busy = false; }
+
+        Snackbar.Add(success, Severity.Success);
+        if (renamedScope is not null) await State.SelectAsync(renamedScope);
+        else await State.RefreshAsync();
+    }
+}

@@ -1,0 +1,54 @@
+@font-face{font-family:Inter;src:url('vendor/inter-latin-wght-normal.woff2') format('woff2');font-weight:100 900;font-display:swap}
+@font-face{font-family:Inter;src:url('vendor/inter-latin-ext-wght-normal.woff2') format('woff2');font-weight:100 900;font-display:swap;unicode-range:U+0100-024F,U+1E00-1EFF}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7fa}
+.shell{--bg:#f4f7fa;--surface:#fff;--line:#e1e7ed;--ink:#17243a;--muted:#607187;--soft:#e6f7f3;--accent:#087f75;--positive:#087b59;--negative:#c44054;--sidebar:226px;color:var(--ink);background:var(--bg);font:14px/1.5 Inter,system-ui,sans-serif;letter-spacing:-.012em;font-variant-numeric:tabular-nums;min-height:100dvh;color-scheme:light}
+.shell.dark{--bg:#0e1725;--surface:#182438;--ink:#f2f6fb;--line:#2b3a50;--muted:#a4b4c9;--soft:#113f40;--accent:#54ddca;--positive:#52deac;--negative:#ff8997;color-scheme:dark}
+.shell :is(button,input,select,textarea){font:inherit;color:inherit;letter-spacing:inherit}
+.shell :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea){padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);min-width:0;max-width:100%;font-size:13px}
+.shell :is(a,button,select){cursor:pointer}
+.shell :disabled{cursor:default;opacity:.55}
+.shell a{color:var(--accent);text-decoration:none;font-weight:600}
+.shell a:hover{text-decoration:underline}
+.shell :focus-visible{outline:3px solid #34c5b5;outline-offset:3px}
+.shell :is(h1,h2,h3,p){margin:0;line-height:1.45}
+.shell h1,.shell h1:focus-visible{font-size:22px;letter-spacing:-.04em;font-weight:700;outline:none}
+.shell h2{font-size:17px;font-weight:670;letter-spacing:-.035em}
+.shell h3{font-size:14px;font-weight:650}
+.shell small{font-size:12px}
+.shell .btn,.shell .icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;border-radius:9px;padding:8px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-weight:600;font-size:13px;white-space:nowrap;transition:background .15s}
+.shell .icon-btn{width:39px;padding:0;flex-shrink:0}
+.shell .btn:hover,.shell .icon-btn:hover{background:var(--soft);text-decoration:none}
+.shell .btn.primary{color:white;background:#087f75;border-color:#087f75;box-shadow:0 2px 3px #105a5015}
+.shell .btn.primary:hover{background:#076c64}
+.side{position:fixed;inset:0 auto 0 0;width:var(--sidebar);background:#101f33;color:#d4ddea;display:flex;flex-direction:column;overflow:auto;z-index:5;padding:0 14px}
+.shell .brand{display:flex;align-items:center;margin:26px 12px 12px;color:#fff;font-size:23px;letter-spacing:-.05em;font-weight:720;line-height:1;text-decoration:none}
+.brand img{margin-right:11px}.brand span{color:#52dacf}
+.nav-label{margin:29px 14px 11px;text-transform:uppercase;letter-spacing:.13em;color:#8da2bd;font-size:10px;font-weight:700}
+.side nav a{display:flex;align-items:center;gap:13px;padding:12px 15px;border-radius:9px;margin-bottom:4px;color:#bdcbde;font-weight:490;font-size:13.5px}
+.side nav a:hover{background:#1c3149;color:white;text-decoration:none}
+.side nav a.active{background:#1a414c;color:#68e0ce;font-weight:650}
+.local{margin:auto 0 0;display:flex;align-items:center;gap:11px;padding:24px 12px;border-top:1px solid #26384d;font-size:12px;font-weight:600}
+.local svg{color:#50cfbc}.local small{display:block;color:#9eb0c8;font-size:10px;font-weight:400;margin-top:3px}
+.body-pane{margin-left:var(--sidebar)}
+.top{display:flex;align-items:center;gap:12px;padding:0 3vw;background:var(--surface);min-height:78px;border-bottom:1px solid var(--line)}
+.toolbar{margin-left:auto;display:flex;align-items:center;gap:12px}
+.scope{position:relative;display:flex;align-items:center}
+.scope svg{position:absolute;left:12px;pointer-events:none;color:var(--muted)}
+.shell .scope select{padding-left:39px;min-height:39px;max-width:230px;font-weight:550}
+.shell .menu-toggle{display:none}
+main{max-width:1600px;margin:0 auto;padding:29px 3vw 50px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 4px #0e284003;min-width:0}
+.pad{padding:22px}.row,.between{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.between{justify-content:space-between}.stack{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.muted{color:var(--muted)}.positive{color:var(--positive)}.negative{color:var(--negative)}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:7px;background:var(--soft);color:var(--accent);font-weight:600;font-size:12px;padding:4px 9px}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:44px 20px;color:var(--muted)}
+.notice{padding:14px 17px;border-radius:11px;color:var(--ink);border:1px solid var(--line);font-size:13px;background:var(--surface);overflow-wrap:anywhere}
+.notice.error{color:var(--negative);margin-bottom:16px}
+.table-wrap{overflow:auto;max-width:100%}.shell table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;text-align:left}
+.shell :is(td,th){border-bottom:1px solid var(--line);padding:14px 16px}.shell th{font-weight:600;color:var(--muted);font-size:12px;background:var(--bg)}.shell tbody tr:last-child td{border-bottom:0}.shell tbody tr:hover{background:var(--bg)}
+#blazor-error-ui{position:fixed;bottom:0;left:0;right:0;background:#fff2ca;color:#563b20;padding:16px;text-align:center;z-index:100}
+@media(max-width:1100px){.shell{--sidebar:202px}.side{padding:0 9px}.top,main{padding-inline:22px}.pad{padding:18px}}
+@media(max-width:960px){.body-pane{margin:0}.side{display:none}.menu-open .side{display:flex;width:240px}.shell .menu-toggle{display:inline-flex}.scrim{position:fixed;inset:0;background:#07152880;z-index:4}.top{min-height:68px}}
+@media(max-width:720px){.top,main{padding-inline:15px}.top{flex-wrap:wrap;padding-block:12px;gap:9px}.top h1{font-size:18px}.toolbar{gap:7px}.toolbar .primary span{display:none}.toolbar .btn{width:39px;padding:0}.shell .scope select{max-width:165px}.stack{gap:14px}main{padding-top:18px}.pad{padding:16px}.shell h2{font-size:16px}}
+@media(max-width:550px){.top{display:grid;grid-template-columns:auto 1fr auto auto}.toolbar{display:contents}.scope{grid-column:1/-1;grid-row:2}.shell .scope select{max-width:100%;width:100%}.top h1{font-size:17px}}

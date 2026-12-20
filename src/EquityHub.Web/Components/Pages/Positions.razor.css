@@ -1,0 +1,7 @@
+.tabs { display: inline-flex; gap: 4px; background: var(--surface); padding: 4px; border: 1px solid var(--line); border-radius: 12px; }
+.tabs button { display: flex; gap: 8px; align-items: center; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; padding: 8px 12px; border: none; border-radius: 8px; cursor: pointer; }
+.tabs button:hover { color: var(--ink); }
+.tabs [aria-pressed=true] { color: var(--accent); background: var(--soft); }
+.tabs span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.between > .muted { font-size: 13px; }
+@media (max-width: 420px) { .tabs button { padding: 8px; gap: 5px; font-size: 13px; } }

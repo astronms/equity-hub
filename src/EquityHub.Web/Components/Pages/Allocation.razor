@@ -1,0 +1,8 @@
+@page "/allocation"
+@inject Workspace State
+<section class="panel pad stack">
+    <div class="between"><h2>Struktura portfela</h2><span class="muted">@State.History?.Series.LastOrDefault()?.Date.ToString("dd.MM.yyyy") · PLN</span></div>
+    <AllocationView />
+    <a href="/rebalance">Ustaw docelowe udziały i oblicz dopłaty →</a>
+    <p class="muted">Waluta notowania nie oznacza ekspozycji walutowej aktywów funduszu. Klasy aktywów pochodzą z raportu brokera.</p>
+</section>
